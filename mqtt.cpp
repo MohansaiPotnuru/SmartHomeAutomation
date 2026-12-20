@@ -1,6 +1,7 @@
 #include "mqtt.h"
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include <ctype.h>
 #include "config.h"
 #include "secrets.h"
 #include "pins.h"
@@ -17,31 +18,50 @@ static unsigned long lastAttempt = 0;
 
 static void handleMessage(char* topic, byte* payload, unsigned int length) {
   char message[32];
-  unsigned int len = length < sizeof(message) - 1 ? length : sizeof(message) - 1;
-  for (unsigned int i = 0; i < len; i++) message[i] = (char)payload[i];
-  message[len] = '\0';
-  for (unsigned int i = 0; i < len; i++) message[i] = toupper(message[i]);
+
+  // Reject oversized or empty commands instead of silently truncating them.
+  // A truncated payload must never be interpreted as a valid actuator command.
+  if (length == 0 || length >= sizeof(message)) {
+    Serial.printf("[MQTT] Rejected invalid payload length (%u) on %s\n", length, topic);
+    return;
+  }
+
+  for (unsigned int i = 0; i < length; i++) {
+    message[i] = (char)payload[i];
+  }
+  message[length] = '\0';
+  for (unsigned int i = 0; i < length; i++) {
+    message[i] = (char)toupper((unsigned char)message[i]);
+  }
 
   Serial.printf("[MQTT] %s = %s\n", topic, message);
-  bool isOn = (strcmp(message, "ON") == 0);
+  const bool isOn = (strcmp(message, "ON") == 0);
+  const bool isOff = (strcmp(message, "OFF") == 0);
 
   if (strcmp(topic, TOPIC_LIGHT1) == 0) {
-    relay_setLight1(isOn, false);
+    if (isOn || isOff) relay_setLight1(isOn, false);
+    else Serial.println("[MQTT] Rejected light1 command: expected ON/OFF.");
   } else if (strcmp(topic, TOPIC_LIGHT2) == 0) {
-    relay_setLight2(isOn, false);
+    if (isOn || isOff) relay_setLight2(isOn, false);
+    else Serial.println("[MQTT] Rejected light2 command: expected ON/OFF.");
   } else if (strcmp(topic, TOPIC_FAN1) == 0) {
-    relay_setFan1(isOn, false);
+    if (isOn || isOff) relay_setFan1(isOn, false);
+    else Serial.println("[MQTT] Rejected fan1 command: expected ON/OFF.");
   } else if (strcmp(topic, TOPIC_FAN2) == 0) {
-    relay_setFan2(isOn, false);
+    if (isOn || isOff) relay_setFan2(isOn, false);
+    else Serial.println("[MQTT] Rejected fan2 command: expected ON/OFF.");
   } else if (strcmp(topic, TOPIC_PUMP) == 0) {
-    relay_setPump(isOn, false);
+    if (isOn || isOff) relay_setPump(isOn, false);
+    else Serial.println("[MQTT] Rejected pump command: expected ON/OFF.");
   } else if (strcmp(topic, TOPIC_DOOR) == 0) {
     if (strcmp(message, "UNLOCK") == 0) rfid_remoteUnlock();
     else if (strcmp(message, "LOCK") == 0) relay_setDoorLock(false);
+    else Serial.println("[MQTT] Rejected door command: expected LOCK/UNLOCK.");
   } else if (strcmp(topic, TOPIC_ARM) == 0) {
     // Only act on explicit values - a typo must never silently disarm.
     if (isOn || strcmp(message, "TRUE") == 0) security_setArmed(true);
-    else if (strcmp(message, "OFF") == 0 || strcmp(message, "FALSE") == 0) security_setArmed(false);
+    else if (isOff || strcmp(message, "FALSE") == 0) security_setArmed(false);
+    else Serial.println("[MQTT] Rejected arm command: expected ON/OFF/TRUE/FALSE.");
   }
 }
 
