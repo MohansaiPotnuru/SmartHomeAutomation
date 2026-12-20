@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The compile job only checks out source; it does not need write access.
+permissions:
+  contents: read
+
 jobs:
   compile:
     name: ESP32 core ${{ matrix.core }}
